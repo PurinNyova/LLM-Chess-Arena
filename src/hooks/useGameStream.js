@@ -70,7 +70,7 @@ export function useGameStream() {
       setBoard(data.squares);
       if (data.turn) setTurn(data.turn);
       setFen(data.fen || '');
-      if (data.lastMove) setLastMove(data.lastMove);
+      if (data.lastMove !== undefined) setLastMove(data.lastMove); // null after a full takeback
       if (data.captured) setCaptured(data.captured);
     });
 
@@ -225,11 +225,24 @@ export function useGameStream() {
     return data;
   }, [token]);
 
+  // POST /api/game/{resign,draw-offer,takeback}; throws with the server's error message
+  const gameAction = useCallback(async (action) => {
+    const res = await fetch(`/api/game/${action}?token=${encodeURIComponent(token)}`, { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `${action} failed`);
+    return data;
+  }, [token]);
+
+  const resignGame = useCallback(() => gameAction('resign'), [gameAction]);
+  const offerDraw = useCallback(() => gameAction('draw-offer'), [gameAction]);
+  const takeback = useCallback(() => gameAction('takeback'), [gameAction]);
+
   return {
     board, turn, pgn, fen, moveCount, result,
     whiteModel, blackModel, lastMove,
     chatLog, connected, gameActive, captured, clock, humanSide,
     startGame, resetGame, stopGame, submitMove,
+    resignGame, offerDraw, takeback,
     sessionToken: token,
   };
 }

@@ -1,5 +1,6 @@
-import React from 'react';
-import { Box, Grid, GridItem, Heading, useColorModeValue } from '@chakra-ui/react';
+import React, { useState } from 'react';
+import { Box, Grid, GridItem, Heading, IconButton, useColorModeValue } from '@chakra-ui/react';
+import { RepeatIcon } from '@chakra-ui/icons';
 import Chessboard from './components/Chessboard';
 import ChatLog from './components/ChatLog';
 import GameControls from './components/GameControls';
@@ -13,16 +14,26 @@ export default function App() {
     whiteModel, blackModel, lastMove,
     chatLog, connected, gameActive, captured, clock, humanSide,
     startGame, resetGame, stopGame, submitMove,
+    resignGame, offerDraw, takeback,
     sessionToken,
   } = useGameStream();
 
   const bgColor = useColorModeValue('gray.100', 'gray.900');
 
   const isHumanTurn = humanSide && turn === humanSide && gameActive && !result;
-  const flipped = humanSide === 'BLACK';
+  const [manualFlip, setManualFlip] = useState(false);
+  const flipped = (humanSide === 'BLACK') !== manualFlip;
   const whiteMat = materialValue(captured.white); // value of black pieces captured by white
   const blackMat = materialValue(captured.black); // value of white pieces captured by black
   const whiteAdvantage = whiteMat - blackMat;
+
+  // White pieces taken (Black's haul) sit on Black's side of the board, and vice versa
+  const blackHaul = (
+    <CapturedPieces side="white" pieces={captured.black} advantage={whiteAdvantage < 0 ? -whiteAdvantage : 0} />
+  );
+  const whiteHaul = (
+    <CapturedPieces side="black" pieces={captured.white} advantage={whiteAdvantage > 0 ? whiteAdvantage : 0} />
+  );
 
   return (
     <Box bg={bgColor} minH="100vh" p={4}>
@@ -54,6 +65,11 @@ export default function App() {
               onStartGame={startGame}
               onResetGame={resetGame}
               onStopGame={stopGame}
+              humanSide={humanSide}
+              isHumanTurn={isHumanTurn}
+              onResign={resignGame}
+              onOfferDraw={offerDraw}
+              onTakeback={takeback}
             />
           </Box>
           <Box display="flex" flexDirection="column" alignItems="center">
@@ -63,12 +79,16 @@ export default function App() {
                 <ChessClock clock={clock} turn={turn} gameActive={gameActive} result={result} />
               </Box>
             )}
-            {/* Captured pieces by black (white pieces taken) - shown above board */}
-            <Box w="100%" maxW="576px" px={1} mb={1}>
-              <CapturedPieces
-                side="white"
-                pieces={captured.black}
-                advantage={whiteAdvantage < 0 ? -whiteAdvantage : 0}
+            {/* Captured pieces of the side at the top of the board */}
+            <Box w="100%" maxW="576px" px={1} mb={1} display="flex" alignItems="center">
+              <Box flex="1">{flipped ? whiteHaul : blackHaul}</Box>
+              <IconButton
+                size="xs"
+                variant="ghost"
+                aria-label="Flip board"
+                title="Flip board"
+                icon={<RepeatIcon />}
+                onClick={() => setManualFlip(f => !f)}
               />
             </Box>
             <Chessboard
@@ -80,13 +100,9 @@ export default function App() {
               flipped={flipped}
               sessionToken={sessionToken}
             />
-            {/* Captured pieces by white (black pieces taken) - shown below board */}
+            {/* Captured pieces of the side at the bottom of the board */}
             <Box w="100%" maxW="576px" px={1} mt={1}>
-              <CapturedPieces
-                side="black"
-                pieces={captured.white}
-                advantage={whiteAdvantage > 0 ? whiteAdvantage : 0}
-              />
+              {flipped ? blackHaul : whiteHaul}
             </Box>
           </Box>
         </GridItem>

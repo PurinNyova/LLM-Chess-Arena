@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   Box,
   Button,
@@ -24,9 +24,27 @@ export default function GameControls({
   onStartGame,
   onResetGame,
   onStopGame,
+  humanSide,
+  isHumanTurn,
+  onResign,
+  onOfferDraw,
+  onTakeback,
 }) {
   const toast = useToast();
   const { isOpen, onOpen, onClose } = useDisclosure();
+  const [busy, setBusy] = useState(null); // action in flight
+
+  const runAction = async (name, fn, onOk) => {
+    setBusy(name);
+    try {
+      const data = await fn();
+      if (onOk) onOk(data);
+    } catch (err) {
+      toast({ title: err.message, status: 'error', duration: 3000 });
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const handleReset = async () => {
     await onResetGame();
@@ -122,6 +140,42 @@ export default function GameControls({
           >
             Stop Game
           </Button>
+        )}
+        {humanSide && gameActive && !result && (
+          <>
+            <Button
+              size="sm"
+              variant="outline"
+              isDisabled={!isHumanTurn || moveCount < 2}
+              isLoading={busy === 'takeback'}
+              onClick={() => runAction('takeback', onTakeback)}
+            >
+              Takeback
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              isDisabled={!isHumanTurn}
+              isLoading={busy === 'draw'}
+              onClick={() => runAction('draw', onOfferDraw, (d) => toast({
+                title: d.accept ? 'Draw accepted' : 'Draw declined',
+                description: d.dialogue || undefined,
+                status: d.accept ? 'success' : 'info',
+                duration: 4000,
+              }))}
+            >
+              Offer Draw
+            </Button>
+            <Button
+              size="sm"
+              colorScheme="orange"
+              variant="outline"
+              isLoading={busy === 'resign'}
+              onClick={() => window.confirm('Resign this game?') && runAction('resign', onResign)}
+            >
+              Resign
+            </Button>
+          </>
         )}
         <Button
           colorScheme="red"
