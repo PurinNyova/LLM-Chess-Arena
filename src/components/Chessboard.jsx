@@ -236,7 +236,7 @@ export default function Chessboard({ board, lastMove, isHumanTurn, humanColor, o
                 justifyContent="center"
                 userSelect="none"
                 cursor={clickable ? 'pointer' : 'default'}
-                touchAction={isHumanTurn ? 'none' : 'auto'}
+                sx={{ touchAction: isHumanTurn ? 'none' : 'auto' }}
                 data-square={key}
                 onPointerDown={(e) => handlePointerDown(e, displayRowIdx, displayColIdx)}
               >
