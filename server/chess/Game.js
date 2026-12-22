@@ -22,6 +22,7 @@ export class Game {
     this.history = new MoveHistory();
     this.currentTurn = Color.WHITE;
     this.result = null;
+    this.positions = [{ board: this.board.toJSON(), lastMove: null }]; // index = ply
     this.maxRetries = config.maxRetries || 3;
     this.emit = emit; // (eventType, data) => void
 
@@ -264,6 +265,7 @@ export class Game {
     }
 
     this.history.addMove(appliedMove.notation);
+    this.positions.push({ board: this.board.toJSON(), lastMove: { from: appliedMove.from, to: appliedMove.to } });
 
     this.emit('move', {
       color,

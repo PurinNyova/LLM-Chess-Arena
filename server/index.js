@@ -6,6 +6,11 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { Game } from './chess/Game.js';
 import { Board } from './chess/Board.js';
+import { oppositeColor } from './chess/Piece.js';
+import { toFEN } from './eval/fen.js';
+import { engine } from './eval/Stockfish.js';
+import { createStore, resultToken } from './store.js';
+import { createSeries } from './series.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, '..', '.env') });
@@ -22,6 +27,8 @@ const rateLimitMap = new Map(); // token → timestamp of last Default API game 
 const IDLE_CLEANUP_MS = 60 * 60 * 1000; // 1 hour
 const RATE_LIMIT_MS = 20 * 60 * 1000;   // 20 minutes between Default API games
 const BYPASS_PASSWORD = process.env.BYPASS_PASSWORD || '';
+const store = createStore();
+const seriesMap = new Map(); // token → active series
 
 /** Get or create a token from the request query/header */
 function getToken(req) {
@@ -156,18 +163,64 @@ app.post('/api/game/start', (req, res) => {
     rateLimitMap.set(token, Date.now());
   }
 
+  const seriesGames = Math.min(50, Math.max(1, parseInt(req.body.seriesGames, 10) || 1));
+  seriesMap.delete(token);
+  if (seriesGames > 1 && !config.humanSide) seriesMap.set(token, createSeries(config, seriesGames));
+
+  const game = launchGame(token, config);
+  res.json({ message: 'Game started', state: game.getState(), bypass: bypassEnabled });
+});
+
+/** Saves a finished game once (called on gameOver and on stop). */
+function saveGame(game, config) {
+  if (game._saved) return;
+  game._saved = true;
+  store.add({
+    white: game.whiteModel,
+    black: game.blackModel,
+    result: game.result,
+    pgn: game.history.toPGN(),
+    moves: [...game.history.moves],
+    humanSide: game.humanSide,
+    timeControl: config.baseTime != null ? `${config.baseTime}+${config.increment}` : null,
+  });
+}
+
+/** Creates a game, wires eval/persistence/series hooks and runs it in the background. */
+function launchGame(token, config) {
   const game = new Game(config, (event, data) => {
     broadcastToToken(token, event, data);
+    if (event === 'gameOver') saveGame(game, config);
+    if (event === 'move') {
+      const plies = game.history.getMoveCount();
+      engine.evaluate(token, toFEN(game.board, oppositeColor(data.color), plies)).then((ev) => {
+        if (ev && games.get(token) === game && game.history.getMoveCount() === plies) {
+          broadcastToToken(token, 'eval', ev);
+        }
+      });
+    }
   });
+  game._config = config;
   games.set(token, game);
 
-  res.json({ message: 'Game started', state: game.getState(), bypass: bypassEnabled });
+  const series = seriesMap.get(token);
+  if (series) {
+    broadcastToToken(token, 'state', game.getState());
+    broadcastToToken(token, 'series', series.info());
+  }
 
   // Run the game loop asynchronously (don't await in the request handler)
-  game.play().catch(err => {
+  game.play().then(() => {
+    if (!series || seriesMap.get(token) !== series || games.get(token) !== game) return;
+    const next = series.finish(resultToken(game.result));
+    broadcastToToken(token, 'series', series.info());
+    if (next) launchGame(token, next);
+    else seriesMap.delete(token);
+  }).catch(err => {
     broadcastToToken(token, 'error', { message: `Game error: ${err.message}` });
   });
-});
+  return game;
+}
 
 // ── Get current state ──
 app.get('/api/game/state', (req, res) => {
@@ -187,6 +240,32 @@ app.get('/api/game/state', (req, res) => {
     });
   }
   res.json(game.getState());
+});
+
+// ── Position at a given ply (replay) ──
+app.get('/api/game/position', (req, res) => {
+  const token = getToken(req);
+  const game = token ? games.get(token) : null;
+  const ply = parseInt(req.query.ply, 10);
+  const pos = game?.positions[ply];
+  if (!pos) return res.status(404).json({ error: 'Position not found' });
+  res.json({ ply, ...pos });
+});
+
+// ── Leaderboard & game archive ──
+app.get('/api/leaderboard', (req, res) => {
+  res.json({ leaderboard: store.leaderboard() });
+});
+
+app.get('/api/games', (req, res) => {
+  const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 20));
+  res.json({ games: store.recent(limit) });
+});
+
+app.get('/api/games/:id', (req, res) => {
+  const rec = store.get(req.params.id);
+  if (!rec) return res.status(404).json({ error: 'Game not found' });
+  res.json(rec);
 });
 
 // ── Human move ──
@@ -337,6 +416,8 @@ app.post('/api/game/stop', (req, res) => {
     return res.status(400).json({ error: 'No active game to stop' });
   }
   game.stop();
+  seriesMap.delete(token);
+  saveGame(game, game._config);
   broadcastToToken(token, 'gameOver', { result: game.result, pgn: '' });
   res.json({ message: 'Game stopped' });
 });
@@ -345,6 +426,7 @@ app.post('/api/game/stop', (req, res) => {
 app.post('/api/game/reset', (req, res) => {
   const token = getToken(req);
   if (token) {
+    seriesMap.delete(token);
     const game = games.get(token);
     if (game && !game.result) game.stop();
     games.delete(token);
