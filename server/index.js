@@ -119,7 +119,16 @@ app.post('/api/game/start', (req, res) => {
     baseTime: req.body.baseTime != null ? parseFloat(req.body.baseTime) : null, // minutes or null for unlimited
     increment: req.body.increment != null ? parseFloat(req.body.increment) : 0, // seconds
     humanSide: req.body.humanSide || null, // 'WHITE', 'BLACK', or null
+    fen: typeof req.body.fen === 'string' && req.body.fen.trim() ? req.body.fen.trim() : null,
   };
+
+  if (config.fen) {
+    try {
+      Board.fromFEN(config.fen);
+    } catch (err) {
+      return res.status(400).json({ error: `Invalid FEN: ${err.message}` });
+    }
+  }
 
   // Determine if either side uses the Default API (no custom API url/key sent)
   const whiteUsesPurinNyova = !req.body.whiteApiUrl && !req.body.whiteApiKey && config.humanSide !== 'WHITE';
@@ -346,7 +355,7 @@ app.post('/api/game/stop', (req, res) => {
     return res.status(400).json({ error: 'No active game to stop' });
   }
   game.stop();
-  broadcastToToken(token, 'gameOver', { result: game.result, pgn: '' });
+  broadcastToToken(token, 'gameOver', { result: game.result, pgn: game.toFullPGN() });
   res.json({ message: 'Game stopped' });
 });
 

@@ -37,6 +37,7 @@ export default function StartControls({ isOpen, onClose, onStartGame }) {
     whiteProvider: 'purinnyova', // 'purinnyova' or 'custom'
     blackProvider: 'purinnyova',
     bypassPassword: '',
+    fen: '',
   });
 
   // Model list fetching
@@ -172,6 +173,8 @@ export default function StartControls({ isOpen, onClose, onStartGame }) {
       } else if (config.playerMode === 'human_black') {
         body.humanSide = 'BLACK';
       }
+
+      if (config.fen.trim()) body.fen = config.fen.trim();
 
       // Bypass password (only sent when using Default API)
       if (config.bypassPassword.trim()) {
@@ -446,6 +449,19 @@ export default function StartControls({ isOpen, onClose, onStartGame }) {
               </HStack>
             )}
           </VStack>
+
+          <Divider my={3} />
+
+          <FormControl>
+            <FormLabel fontSize="xs" fontWeight="bold">Starting FEN (optional)</FormLabel>
+            <Input
+              size="sm"
+              fontFamily="mono"
+              placeholder="Leave blank for the standard starting position"
+              value={config.fen}
+              onChange={e => setConfig(c => ({ ...c, fen: e.target.value }))}
+            />
+          </FormControl>
 
           {(config.whiteProvider === 'purinnyova' || config.blackProvider === 'purinnyova') && (
             <>
