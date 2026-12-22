@@ -48,6 +48,7 @@ export default function StartControls({ isOpen, onClose, onStartGame }) {
     includeFen: true,
     includeAscii: false,
     includeLegalMoves: false,
+    seriesGames: '1',
   });
 
   // Temperature / max tokens / custom system prompt for one side
@@ -235,6 +236,9 @@ export default function StartControls({ isOpen, onClose, onStartGame }) {
         body.humanSide = 'WHITE';
       } else if (config.playerMode === 'human_black') {
         body.humanSide = 'BLACK';
+      } else {
+        const n = parseInt(config.seriesGames, 10);
+        if (n > 1) body.seriesGames = Math.min(50, n);
       }
 
       if (config.fen.trim()) body.fen = config.fen.trim();
@@ -293,6 +297,20 @@ export default function StartControls({ isOpen, onClose, onStartGame }) {
               <option value="human_black">LLM (White) vs Human (Black)</option>
             </Select>
           </FormControl>
+
+          {config.playerMode === 'llm_vs_llm' && (
+            <FormControl mb={4}>
+              <FormLabel fontSize="xs" fontWeight="bold">Series games (colours swap each game)</FormLabel>
+              <Input
+                size="sm"
+                type="number"
+                min="1"
+                max="50"
+                value={config.seriesGames}
+                onChange={e => setConfig(c => ({ ...c, seriesGames: e.target.value }))}
+              />
+            </FormControl>
+          )}
 
           <Divider my={3} />
 

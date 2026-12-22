@@ -63,6 +63,7 @@ export class Game {
     this.timeControl = config.baseTime != null ? `${Math.round(config.baseTime * 60)}+${config.increment || 0}` : '-';
     this.result = null;
     this.positionCounts = new Map([[this.board.positionKey(this.currentTurn), 1]]);
+    this.positions = [{ board: this.board.toJSON(), lastMove: null }]; // index = ply
     this.maxRetries = config.maxRetries || 3;
     this.emit = emit; // (eventType, data) => void
 
@@ -386,6 +387,7 @@ export class Game {
 
     this.history.addMove(appliedMove.san);
     this.snapshots.push({ ...snapshot, lastMove: { from: appliedMove.from, to: appliedMove.to } });
+    this.positions.push({ board: this.board.toJSON(), lastMove: { from: appliedMove.from, to: appliedMove.to } });
 
     this.emit('move', {
       color,
@@ -589,6 +591,7 @@ export class Game {
     this.timeBlack = snap.timeBlack;
     this.history.moves.length = n - 2;
     this.snapshots.length = n - 2;
+    this.positions.length = n - 1;
     this.turnStartedAt = Date.now();
 
     this.emit('board', {

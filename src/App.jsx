@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
-import { Box, Grid, GridItem, Heading, IconButton, useColorModeValue } from '@chakra-ui/react';
+import { Box, Grid, GridItem, Heading, HStack, IconButton, Text, useColorModeValue } from '@chakra-ui/react';
 import { RepeatIcon } from '@chakra-ui/icons';
+import EvalBar from './components/EvalBar';
+import MoveList from './components/MoveList';
+import LeaderboardModal from './components/LeaderboardModal';
 import Chessboard from './components/Chessboard';
 import ChatLog from './components/ChatLog';
 import GameControls from './components/GameControls';
@@ -13,14 +16,16 @@ export default function App() {
     board, turn, pgn, fen, moveCount, result,
     whiteModel, blackModel, lastMove,
     chatLog, connected, gameActive, captured, clock, humanSide,
+    evaluation, moves, series,
     startGame, resetGame, stopGame, submitMove,
     resignGame, offerDraw, takeback,
     sessionToken,
   } = useGameStream();
+  const [viewed, setViewed] = useState(null); // past position being replayed, null = live
 
   const bgColor = useColorModeValue('gray.100', 'gray.900');
 
-  const isHumanTurn = humanSide && turn === humanSide && gameActive && !result;
+  const isHumanTurn = humanSide && turn === humanSide && gameActive && !result && !viewed;
   const [manualFlip, setManualFlip] = useState(false);
   const flipped = (humanSide === 'BLACK') !== manualFlip;
   const whiteMat = materialValue(captured.white); // value of black pieces captured by white
@@ -38,9 +43,12 @@ export default function App() {
   return (
     <Box bg={bgColor} minH="100vh" p={4}>
       {/* Title */}
-      <Heading size="md" mb={4} textAlign="center" color="gray.300">
-        ♟ LLM Chess Arena
-      </Heading>
+      <HStack justify="center" mb={4} spacing={3}>
+        <Heading size="md" color="gray.300">
+          ♟ LLM Chess Arena
+        </Heading>
+        <LeaderboardModal />
+      </HStack>
 
       {/* Main layout: board left, chat right */}
       <Grid
@@ -91,18 +99,29 @@ export default function App() {
                 onClick={() => setManualFlip(f => !f)}
               />
             </Box>
-            <Chessboard
-              board={board}
-              lastMove={lastMove}
-              isHumanTurn={isHumanTurn}
-              humanColor={humanSide}
-              onSubmitMove={submitMove}
-              flipped={flipped}
-              sessionToken={sessionToken}
-            />
+            <HStack align="stretch" spacing={2}>
+              <EvalBar evaluation={viewed ? null : evaluation} flipped={flipped} />
+              <Chessboard
+                board={viewed ? viewed.board : board}
+                lastMove={viewed ? viewed.lastMove : lastMove}
+                isHumanTurn={isHumanTurn}
+                humanColor={humanSide}
+                onSubmitMove={submitMove}
+                flipped={flipped}
+                sessionToken={sessionToken}
+              />
+            </HStack>
             {/* Captured pieces of the side at the bottom of the board */}
             <Box w="100%" maxW="576px" px={1} mt={1}>
               {flipped ? blackHaul : whiteHaul}
+            </Box>
+            {series && (
+              <Text w="100%" maxW="576px" mt={2} fontSize="xs" color="gray.400">
+                Series game {series.current}/{series.total} · {Object.entries(series.score).map(([m, s]) => `${m}: ${s}`).join(' – ')}
+              </Text>
+            )}
+            <Box w="100%" maxW="576px" mt={2}>
+              <MoveList moves={moves} sessionToken={sessionToken} onView={setViewed} />
             </Box>
           </Box>
         </GridItem>

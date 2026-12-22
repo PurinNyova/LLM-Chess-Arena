@@ -10,6 +10,12 @@ function getSessionToken() {
   return token;
 }
 
+/** Full PGN (headers, "1. e4 e5 2. Nf3 *") → ['e4', 'e5', 'Nf3'] */
+function pgnToMoves(pgn) {
+  return (pgn || '').replace(/^\[.*\]$/gm, '').split(/\s+/)
+    .filter(t => t && !/^\d+\.(\.\.)?$/.test(t) && !['1-0', '0-1', '1/2-1/2', '*'].includes(t));
+}
+
 /**
  * Custom hook that connects to the game SSE stream and manages game state.
  */
@@ -31,6 +37,9 @@ export function useGameStream() {
   const [captured, setCaptured] = useState({ white: [], black: [] });
   const [clock, setClock] = useState(null); // { whiteTime, blackTime } or null
   const [humanSide, setHumanSide] = useState(null); // 'WHITE', 'BLACK', or null
+  const [evaluation, setEvaluation] = useState(null); // { cp, mate, bestMove, depth } or null
+  const [moves, setMoves] = useState([]); // SAN list, index = ply - 1
+  const [series, setSeries] = useState(null); // { current, total, score } or null
 
   const eventSourceRef = useRef(null);
 
@@ -63,6 +72,20 @@ export function useGameStream() {
       if (data.captured) setCaptured(data.captured);
       if (data.clock !== undefined) setClock(data.clock);
       if (data.humanSide !== undefined) setHumanSide(data.humanSide);
+      setMoves(pgnToMoves(data.pgn));
+      if (!data.moveCount) {
+        setEvaluation(null);
+        setLastMove(null);
+      }
+      if (data.whiteModel && !data.result) setGameActive(true);
+    });
+
+    es.addEventListener('eval', (e) => {
+      setEvaluation(JSON.parse(e.data));
+    });
+
+    es.addEventListener('series', (e) => {
+      setSeries(JSON.parse(e.data));
     });
 
     es.addEventListener('board', (e) => {
@@ -82,6 +105,7 @@ export function useGameStream() {
     es.addEventListener('move', (e) => {
       const data = JSON.parse(e.data);
       setMoveCount(prev => prev + 1);
+      setMoves(prev => [...prev, data.notation]);
       addChatEntry({ type: 'move', ...data });
     });
 
@@ -147,6 +171,7 @@ export function useGameStream() {
         if (data.captured) setCaptured(data.captured);
         if (data.clock !== undefined) setClock(data.clock);
         if (data.humanSide !== undefined) setHumanSide(data.humanSide);
+        setMoves(pgnToMoves(data.pgn));
         // Restore gameActive if a game is in progress
         if (data.whiteModel && !data.result) setGameActive(true);
       })
@@ -167,6 +192,9 @@ export function useGameStream() {
     setCaptured({ white: [], black: [] });
     setClock(null);
     setHumanSide(config.humanSide || null);
+    setEvaluation(null);
+    setMoves([]);
+    setSeries(null);
 
     const res = await fetch(`/api/game/start?token=${encodeURIComponent(token)}`, {
       method: 'POST',
@@ -196,6 +224,9 @@ export function useGameStream() {
     setMoveCount(0);
     setPgn('');
     setGameActive(false);
+    setEvaluation(null);
+    setMoves([]);
+    setSeries(null);
     // Fetch fresh board
     const res = await fetch(`/api/game/state?token=${encodeURIComponent(token)}`);
     const data = await res.json();
@@ -241,6 +272,7 @@ export function useGameStream() {
     board, turn, pgn, fen, moveCount, result,
     whiteModel, blackModel, lastMove,
     chatLog, connected, gameActive, captured, clock, humanSide,
+    evaluation, moves, series,
     startGame, resetGame, stopGame, submitMove,
     resignGame, offerDraw, takeback,
     sessionToken: token,
