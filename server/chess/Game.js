@@ -18,9 +18,12 @@ const SYSTEM_PROMPT_TEMPLATE =
  */
 export class Game {
   constructor(config, emit) {
-    this.board = new Board();
-    this.history = new MoveHistory();
-    this.currentTurn = Color.WHITE;
+    this.startFen = config.fen || null;
+    this.board = this.startFen ? Board.fromFEN(this.startFen) : new Board();
+    this.currentTurn = this.board.turn || Color.WHITE;
+    this.history = new MoveHistory(this.board.fullmoveNumber || 1, this.currentTurn === Color.BLACK);
+    this.startDate = new Date();
+    this.timeControl = config.baseTime != null ? `${Math.round(config.baseTime * 60)}+${config.increment || 0}` : '-';
     this.result = null;
     this.maxRetries = config.maxRetries || 3;
     this.emit = emit; // (eventType, data) => void
@@ -52,7 +55,8 @@ export class Game {
     return {
       board: this.board.toJSON(),
       turn: this.currentTurn,
-      pgn: this.history.toPGN(),
+      pgn: this.toFullPGN(),
+      fen: this.fen(),
       moveCount: this.history.getMoveCount(),
       result: this.result,
       whiteModel: this.whiteModel,
@@ -69,10 +73,43 @@ export class Game {
     };
   }
 
+  fen() {
+    return this.board.toFEN(this.currentTurn, this.history.fullmoveNumber());
+  }
+
+  /** PGN result token for this.result */
+  resultToken() {
+    const r = this.result || '';
+    if (r.startsWith('White wins')) return '1-0';
+    if (r.startsWith('Black wins')) return '0-1';
+    if (r.startsWith('Draw')) return '1/2-1/2';
+    return '*';
+  }
+
+  /** Full exportable PGN (headers + movetext + result token) */
+  toFullPGN() {
+    const d = this.startDate;
+    const headers = {
+      Event: 'LLM Chess Arena',
+      Site: 'LLM Chess Arena',
+      Date: `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`,
+      Round: '-',
+      White: this.whiteModel,
+      Black: this.blackModel,
+      Result: this.resultToken(),
+      TimeControl: this.timeControl,
+    };
+    if (this.startFen) {
+      headers.SetUp = '1';
+      headers.FEN = this.startFen;
+    }
+    return this.history.toFullPGN(headers, this.resultToken());
+  }
+
   /** Runs the full game loop asynchronously */
   async play() {
     this.emit('status', { message: `Game started! White: ${this.whiteModel} vs Black: ${this.blackModel}` });
-    this.emit('board', { squares: this.board.toJSON(), turn: this.currentTurn });
+    this.emit('board', { squares: this.board.toJSON(), turn: this.currentTurn, fen: this.fen() });
 
     // Start clock tick interval (every 1s) if time control is active
     if (!this.unlimited) {
@@ -97,7 +134,7 @@ export class Game {
     }
 
     this._finishedAt = Date.now();
-    this.emit('gameOver', { result: this.result, pgn: this.history.toPGN() });
+    this.emit('gameOver', { result: this.result, pgn: this.toFullPGN() });
   }
 
   _emitClock() {
@@ -123,8 +160,9 @@ export class Game {
     const model = color === Color.WHITE ? this.whiteModel : this.blackModel;
     const pgn = this.history.toPGN();
     const systemPrompt = SYSTEM_PROMPT_TEMPLATE.replace('{{color}}', colorName(color));
-    const userMessage = pgn || 'Game starts now. Your move.';
-    const moveNumber = Math.floor(this.history.getMoveCount() / 2) + 1;
+    let userMessage = pgn || 'Game starts now. Your move.';
+    if (this.startFen) userMessage = `The game started from this position (FEN): ${this.startFen}\n${pgn ? `Moves since then: ${pgn}` : 'Your move.'}`;
+    const moveNumber = this.history.fullmoveNumber();
 
     this.emit('status', {
       message: isHumanTurn
@@ -263,12 +301,12 @@ export class Game {
       this._emitClock();
     }
 
-    this.history.addMove(appliedMove.notation);
+    this.history.addMove(appliedMove.san);
 
     this.emit('move', {
       color,
       model,
-      notation: appliedMove.notation,
+      notation: appliedMove.san,
       from: appliedMove.from,
       to: appliedMove.to,
       moveNumber,
@@ -277,6 +315,7 @@ export class Game {
     this.emit('board', {
       squares: this.board.toJSON(),
       turn: oppositeColor(color),
+      fen: this.board.toFEN(oppositeColor(color), this.history.fullmoveNumber()),
       lastMove: { from: appliedMove.from, to: appliedMove.to },
       captured: {
         white: this.board.capturedByWhite,
@@ -391,7 +430,7 @@ export class Game {
     // Resolve the pending promise — the game loop will apply the move
     if (this._humanMoveResolve) {
       this._humanMoveResolve(moveStr);
-      return { ok: true, notation: testMove.notation };
+      return { ok: true, notation: testMove.san };
     }
     return { error: 'No pending move request' };
   }

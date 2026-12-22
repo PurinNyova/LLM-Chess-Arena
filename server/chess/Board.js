@@ -1,4 +1,4 @@
-import { PieceType, Color, oppositeColor, pieceFromSymbol } from './Piece.js';
+import { PieceType, Color, oppositeColor, pieceFromSymbol, pieceSymbol, displayChar } from './Piece.js';
 
 /**
  * Chess board state and move validation — ported from Board.java.
@@ -90,8 +90,113 @@ export class Board {
     test._executeMove(move);
     if (test.isInCheck(color)) return null;
 
+    move.san = this.toSAN(move, color);
     this._executeMove(move);
     return move;
+  }
+
+  /** Canonical SAN for a resolved legal move, computed on the position before the move. */
+  toSAN(move, color) {
+    let san;
+    if (move.castleKS) san = 'O-O';
+    else if (move.castleQS) san = 'O-O-O';
+    else {
+      const { from, to } = move;
+      const type = this.getPiece(from.file, from.rank).type;
+      const dest = Board._toAlgebraic(to);
+      const capture = !!this.getPiece(to.file, to.rank) || (type === PieceType.PAWN && from.file !== to.file);
+      if (type === PieceType.PAWN) {
+        san = (capture ? Board._toAlgebraic(from)[0] + 'x' : '') + dest;
+        if (move.promotion) san += '=' + pieceSymbol(move.promotion);
+      } else {
+        const rivals = [];
+        for (let f = 0; f < 8; f++) {
+          for (let r = 0; r < 8; r++) {
+            if (f === from.file && r === from.rank) continue;
+            const p = this.squares[f][r];
+            if (!p || p.type !== type || p.color !== color) continue;
+            const sq = { file: f, rank: r };
+            if (!this._canPieceReach(type, color, sq, to, capture)) continue;
+            const test = this.copy();
+            test._executeMove({ ...move, from: sq, pieceType: type, promotion: null });
+            if (!test.isInCheck(color)) rivals.push(sq);
+          }
+        }
+        let disambig = '';
+        if (rivals.length > 0) {
+          const sq = Board._toAlgebraic(from);
+          if (!rivals.some(s => s.file === from.file)) disambig = sq[0];
+          else if (!rivals.some(s => s.rank === from.rank)) disambig = sq[1];
+          else disambig = sq;
+        }
+        san = pieceSymbol(type) + disambig + (capture ? 'x' : '') + dest;
+      }
+    }
+    const after = this.copy();
+    after._executeMove(move);
+    const opp = oppositeColor(color);
+    if (after.isCheckmate(opp)) san += '#';
+    else if (after.isInCheck(opp)) san += '+';
+    return san;
+  }
+
+  /** FEN for the current position; side to move and fullmove number are tracked by the caller. */
+  toFEN(turn, fullmoveNumber) {
+    const rows = [];
+    for (let r = 7; r >= 0; r--) {
+      let row = '', empty = 0;
+      for (let f = 0; f < 8; f++) {
+        const p = this.squares[f][r];
+        if (!p) { empty++; continue; }
+        if (empty) { row += empty; empty = 0; }
+        row += displayChar(p.type, p.color);
+      }
+      if (empty) row += empty;
+      rows.push(row);
+    }
+    const castling = (this.whiteCanCastleKingside ? 'K' : '') + (this.whiteCanCastleQueenside ? 'Q' : '') +
+      (this.blackCanCastleKingside ? 'k' : '') + (this.blackCanCastleQueenside ? 'q' : '');
+    const ep = this.enPassantTarget ? Board._toAlgebraic(this.enPassantTarget) : '-';
+    return `${rows.join('/')} ${turn === Color.BLACK ? 'b' : 'w'} ${castling || '-'} ${ep} ${this.halfMoveClock} ${fullmoveNumber}`;
+  }
+
+  /** Parses a FEN string. Throws on invalid input. Returned board has .turn and .fullmoveNumber set. */
+  static fromFEN(fen) {
+    const parts = String(fen || '').trim().split(/\s+/);
+    if (parts.length < 4 || parts.length > 6) throw new Error('FEN must have 4 to 6 fields');
+    const [placement, side, castling, ep, half = '0', full = '1'] = parts;
+    const ranks = placement.split('/');
+    if (ranks.length !== 8) throw new Error('FEN must have 8 ranks');
+
+    const b = new Board();
+    const kings = { WHITE: 0, BLACK: 0 };
+    ranks.forEach((row, i) => {
+      const cells = row.replace(/[1-8]/g, m => '.'.repeat(+m));
+      if (cells.length !== 8) throw new Error(`FEN rank ${8 - i} must have 8 files`);
+      [...cells].forEach((ch, f) => {
+        if (ch === '.') { b.squares[f][7 - i] = null; return; }
+        if (!'pnbrqkPNBRQK'.includes(ch)) throw new Error(`Invalid FEN piece "${ch}"`);
+        const color = ch === ch.toUpperCase() ? Color.WHITE : Color.BLACK;
+        const type = ch.toLowerCase() === 'p' ? PieceType.PAWN : pieceFromSymbol(ch);
+        if (type === PieceType.KING) kings[color]++;
+        b.squares[f][7 - i] = { type, color };
+      });
+    });
+    if (kings.WHITE !== 1 || kings.BLACK !== 1) throw new Error('FEN must have exactly one king per side');
+    if (side !== 'w' && side !== 'b') throw new Error('Invalid FEN side to move');
+    if (!/^(-|K?Q?k?q?)$/.test(castling) || castling === '') throw new Error('Invalid FEN castling field');
+    if (ep !== '-' && !/^[a-h][36]$/.test(ep)) throw new Error('Invalid FEN en passant field');
+    if (!/^\d+$/.test(half) || !/^\d+$/.test(full) || +full < 1) throw new Error('Invalid FEN move counters');
+
+    b.whiteCanCastleKingside = castling.includes('K');
+    b.whiteCanCastleQueenside = castling.includes('Q');
+    b.blackCanCastleKingside = castling.includes('k');
+    b.blackCanCastleQueenside = castling.includes('q');
+    b.enPassantTarget = ep === '-' ? null : Board._fromAlgebraic(ep);
+    b.halfMoveClock = +half;
+    b.turn = side === 'b' ? Color.BLACK : Color.WHITE;
+    b.fullmoveNumber = +full;
+    return b;
   }
 
   _executeMove(move) {
@@ -573,5 +678,9 @@ export class Board {
     const rank = s.charCodeAt(1) - 49; // '1'
     if (file < 0 || file > 7 || rank < 0 || rank > 7) return null;
     return { file, rank };
+  }
+
+  static _toAlgebraic({ file, rank }) {
+    return String.fromCharCode(97 + file) + (rank + 1);
   }
 }
