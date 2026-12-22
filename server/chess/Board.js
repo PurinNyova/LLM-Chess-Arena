@@ -109,11 +109,13 @@ export class Board {
     const color = piece.color;
 
     // En passant capture
+    let captured = false;
     if (piece.type === PieceType.PAWN && this.enPassantTarget &&
         move.to.file === this.enPassantTarget.file && move.to.rank === this.enPassantTarget.rank) {
       const capRank = color === Color.WHITE ? move.to.rank - 1 : move.to.rank + 1;
       const capturedPiece = this.getPiece(move.to.file, capRank);
       if (capturedPiece) {
+        captured = true;
         if (color === Color.WHITE) this.capturedByWhite.push(capturedPiece.type);
         else this.capturedByBlack.push(capturedPiece.type);
       }
@@ -122,10 +124,12 @@ export class Board {
       // Normal capture
       const destPiece = this.getPiece(move.to.file, move.to.rank);
       if (destPiece) {
+        captured = true;
         if (color === Color.WHITE) this.capturedByWhite.push(destPiece.type);
         else this.capturedByBlack.push(destPiece.type);
       }
     }
+    move.capture = captured;
 
     // Update en passant target
     if (piece.type === PieceType.PAWN && Math.abs(move.to.rank - move.from.rank) === 2) {
@@ -136,7 +140,7 @@ export class Board {
     }
 
     // Half-move clock
-    if (piece.type === PieceType.PAWN || move.capture) {
+    if (piece.type === PieceType.PAWN || captured) {
       this.halfMoveClock = 0;
     } else {
       this.halfMoveClock++;
@@ -171,6 +175,7 @@ export class Board {
       this._setPiece(3, rank, rook);
     }
     this.enPassantTarget = null;
+    this.halfMoveClock++;
     if (color === Color.WHITE) {
       this.whiteCanCastleKingside = false;
       this.whiteCanCastleQueenside = false;
@@ -219,13 +224,13 @@ export class Board {
     }
 
     // Promotion
+    // Promotion: "e8=Q" or "e8Q" (case-insensitive piece letter)
     let promotion = null;
-    if (rest.includes('=')) {
-      const eqIdx = rest.indexOf('=');
-      if (eqIdx + 1 < rest.length) {
-        promotion = pieceFromSymbol(rest.charAt(eqIdx + 1));
-      }
-      rest = rest.substring(0, eqIdx);
+    const promo = rest.match(/=?([A-Za-z])$/);
+    if (promo) {
+      if (!'QRBN'.includes(promo[1].toUpperCase())) return null;
+      promotion = pieceFromSymbol(promo[1]);
+      rest = rest.substring(0, promo.index);
     }
 
     // Capture
@@ -236,6 +241,10 @@ export class Board {
     const destStr = rest.substring(rest.length - 2);
     const dest = Board._fromAlgebraic(destStr);
     if (!dest) return null;
+
+    // Promotion is required exactly when a pawn reaches the last rank
+    const lastRank = color === Color.WHITE ? 7 : 0;
+    if ((pieceType === PieceType.PAWN && dest.rank === lastRank) !== !!promotion) return null;
 
     const disambig = rest.substring(0, rest.length - 2);
     const source = this._resolveSource(pieceType, color, dest, capture, disambig);
@@ -510,6 +519,29 @@ export class Board {
 
   isFiftyMoveDraw() {
     return this.halfMoveClock >= 100;
+  }
+
+  /** Key for repetition detection: placement + side to move + castling + en passant target */
+  positionKey(sideToMove) {
+    return JSON.stringify([
+      this.squares, sideToMove,
+      this.whiteCanCastleKingside, this.whiteCanCastleQueenside,
+      this.blackCanCastleKingside, this.blackCanCastleQueenside,
+      this.enPassantTarget,
+    ]);
+  }
+
+  /** K v K, K+minor v K, or only bishops all on the same square color */
+  isInsufficientMaterial() {
+    const pieces = [];
+    for (let f = 0; f < 8; f++)
+      for (let r = 0; r < 8; r++) {
+        const p = this.squares[f][r];
+        if (p && p.type !== PieceType.KING) pieces.push({ type: p.type, shade: (f + r) % 2 });
+      }
+    if (pieces.length === 0) return true;
+    if (pieces.length === 1) return pieces[0].type === PieceType.BISHOP || pieces[0].type === PieceType.KNIGHT;
+    return pieces.every(p => p.type === PieceType.BISHOP && p.shade === pieces[0].shade);
   }
 
   /**
