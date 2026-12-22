@@ -9,7 +9,7 @@ import { useGameStream } from './hooks/useGameStream';
 
 export default function App() {
   const {
-    board, turn, pgn, moveCount, result,
+    board, turn, pgn, fen, moveCount, result,
     whiteModel, blackModel, lastMove,
     chatLog, connected, gameActive, captured, clock, humanSide,
     startGame, resetGame, stopGame, submitMove,
@@ -50,6 +50,7 @@ export default function App() {
               connected={connected}
               gameActive={gameActive}
               pgn={pgn}
+              fen={fen}
               onStartGame={startGame}
               onResetGame={resetGame}
               onStopGame={stopGame}

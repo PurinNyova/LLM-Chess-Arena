@@ -19,6 +19,7 @@ export function useGameStream() {
   const [board, setBoard] = useState(null);
   const [turn, setTurn] = useState('WHITE');
   const [pgn, setPgn] = useState('');
+  const [fen, setFen] = useState('');
   const [moveCount, setMoveCount] = useState(0);
   const [result, setResult] = useState(null);
   const [whiteModel, setWhiteModel] = useState(null);
@@ -54,6 +55,7 @@ export function useGameStream() {
       setBoard(data.board);
       setTurn(data.turn);
       setPgn(data.pgn);
+      setFen(data.fen || '');
       setMoveCount(data.moveCount);
       setResult(data.result);
       setWhiteModel(data.whiteModel);
@@ -67,6 +69,7 @@ export function useGameStream() {
       const data = JSON.parse(e.data);
       setBoard(data.squares);
       if (data.turn) setTurn(data.turn);
+      setFen(data.fen || '');
       if (data.lastMove) setLastMove(data.lastMove);
       if (data.captured) setCaptured(data.captured);
     });
@@ -136,6 +139,7 @@ export function useGameStream() {
         setBoard(data.board);
         setTurn(data.turn);
         setPgn(data.pgn);
+        setFen(data.fen || '');
         setMoveCount(data.moveCount);
         setResult(data.result);
         if (data.whiteModel) setWhiteModel(data.whiteModel);
@@ -177,6 +181,7 @@ export function useGameStream() {
     if (data.state) {
       setBoard(data.state.board);
       setTurn(data.state.turn);
+      setFen(data.state.fen || '');
       setWhiteModel(data.state.whiteModel);
       setBlackModel(data.state.blackModel);
     }
@@ -221,7 +226,7 @@ export function useGameStream() {
   }, [token]);
 
   return {
-    board, turn, pgn, moveCount, result,
+    board, turn, pgn, fen, moveCount, result,
     whiteModel, blackModel, lastMove,
     chatLog, connected, gameActive, captured, clock, humanSide,
     startGame, resetGame, stopGame, submitMove,
