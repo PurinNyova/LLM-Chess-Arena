@@ -16,19 +16,25 @@ function logLLMExchange(entry) {
 }
 
 /**
- * Shared rate limiter — 0.5 RPS = 1 request every 2000 ms.
- * Both white and black clients share this limiter so the combined
- * outbound rate never exceeds 0.5 req/s.
+ * Outbound rate limiter — spaces requests at least `intervalMs` apart
+ * (default 3000 ms ≈ 0.33 req/s). One instance per Game, shared by its
+ * white and black clients.
  */
-const RATE_LIMIT_MS = 3000; // 1000 / 0.5
-let _nextAllowedAt = 0;
+export class RateLimiter {
+  constructor(intervalMs = 3000) {
+    this.intervalMs = intervalMs;
+    this.nextAllowedAt = 0;
+  }
 
-function _rateLimit() {
-  const now = Date.now();
-  const wait = Math.max(0, _nextAllowedAt - now);
-  _nextAllowedAt = Math.max(now, _nextAllowedAt) + RATE_LIMIT_MS;
-  return wait > 0 ? new Promise(resolve => setTimeout(resolve, wait)) : Promise.resolve();
+  wait() {
+    const now = Date.now();
+    const wait = Math.max(0, this.nextAllowedAt - now);
+    this.nextAllowedAt = Math.max(now, this.nextAllowedAt) + this.intervalMs;
+    return wait > 0 ? new Promise(resolve => setTimeout(resolve, wait)) : Promise.resolve();
+  }
 }
+
+export const DEFAULT_TIMEOUT_MS = parseInt(process.env.LLM_TIMEOUT_MS, 10) || 120000;
 
 /**
  * Returns the length of the longest suffix of `text` that matches a
@@ -48,22 +54,35 @@ function trailingPartialMatch(text, tag) {
  * Ported from LLMClient.java.
  */
 export class LLMClient {
-  constructor(apiUrl, apiKey, model) {
+  constructor(apiUrl, apiKey, model, { rateLimiter, temperature = 0.3, maxTokens = 4096, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
     this.apiUrl = apiUrl;
     this.apiKey = apiKey;
     this.model = model;
+    this.rateLimiter = rateLimiter || new RateLimiter();
+    this.temperature = temperature;
+    this.maxTokens = maxTokens;
+    this.timeoutMs = timeoutMs;
   }
 
   /**
    * Sends a streaming chat completion request.
-   * Rate-limited to 0.5 RPS (shared across all LLMClient instances).
+   * Rate-limited by this client's RateLimiter (shared per game).
    * @param {string} systemPrompt
    * @param {string} userMessage
    * @param {(type: string, text: string) => void} onChunk  callback for streamed chunks
+   * @param {AbortSignal} [signal]  caller cancellation; rejects with the abort reason
    * @returns {Promise<string>} the final content (the move)
    */
-  async chat(systemPrompt, userMessage, onChunk) {
-    await _rateLimit();
+  async chat(systemPrompt, userMessage, onChunk, signal) {
+    await this.rateLimiter.wait();
+    signal?.throwIfAborted();
+    const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+    const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+    // Timeouts must surface as a message containing "timeout" (Game refunds clock time on it)
+    const fail = (err) => {
+      if (timeoutSignal.aborted && !signal?.aborted) throw new Error(`LLM request timeout after ${this.timeoutMs}ms`);
+      throw err;
+    };
     const requestTimestamp = new Date().toISOString();
     const messages = [
       { role: 'system', content: systemPrompt },
@@ -72,8 +91,8 @@ export class LLMClient {
     const body = JSON.stringify({
       model: this.model,
       messages,
-      temperature: 0.3,
-      max_tokens: 4096,
+      temperature: this.temperature,
+      max_tokens: this.maxTokens,
       stream: true,
     });
 
@@ -84,10 +103,11 @@ export class LLMClient {
         Authorization: `Bearer ${this.apiKey}`,
       },
       body,
-    });
+      signal: combined,
+    }).catch(fail);
 
     if (!res.ok) {
-      const errText = await res.text();
+      const errText = await res.text().catch(fail);
       logLLMExchange({
         timestamp: requestTimestamp,
         model: this.model,
@@ -182,12 +202,14 @@ export class LLMClient {
 
     // Process the SSE stream line by line
     const reader = res.body.getReader();
+    combined.addEventListener('abort', () => reader.cancel().catch(() => {}), { once: true });
     const decoder = new TextDecoder();
     let buffer = '';
     let rawChunks = []; // collect raw SSE data lines for debug logging
 
     while (true) {
-      const { done, value } = await reader.read();
+      const { done, value } = await reader.read().catch(fail);
+      if (combined.aborted) fail(combined.reason);
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
 

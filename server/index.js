@@ -4,7 +4,7 @@ import dotenv from 'dotenv';
 import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
-import { Game } from './chess/Game.js';
+import { Game, parseLLMOptions } from './chess/Game.js';
 import { Board } from './chess/Board.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -108,6 +108,7 @@ app.post('/api/game/start', (req, res) => {
     baseTime: req.body.baseTime != null ? parseFloat(req.body.baseTime) : null, // minutes or null for unlimited
     increment: req.body.increment != null ? parseFloat(req.body.increment) : 0, // seconds
     humanSide: req.body.humanSide || null, // 'WHITE', 'BLACK', or null
+    ...parseLLMOptions(req.body), // context toggles, per-side temperature/maxTokens/systemPrompt, timeoutMs
   };
 
   // Determine if either side uses the Default API (no custom API url/key sent)

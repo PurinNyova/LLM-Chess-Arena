@@ -1,7 +1,8 @@
 import { Board } from './Board.js';
 import { MoveHistory } from './MoveHistory.js';
-import { LLMClient } from './LLMClient.js';
+import { LLMClient, RateLimiter } from './LLMClient.js';
 import { Color, oppositeColor, colorName } from './Piece.js';
+import { boardToFEN, boardToAscii, legalMovesList } from './context.js';
 
 const SYSTEM_PROMPT_TEMPLATE =
   'You are playing chess as {{color}}. Respond ONLY with a JSON object containing two keys:\n' +
@@ -11,6 +12,42 @@ const SYSTEM_PROMPT_TEMPLATE =
   'Keep a mental image of all the pieces by using the move history.\n\n' +
   'Example response: {"move": "Nf3", "dialogue": "Developing the knight to control the center and prepare for kingside castling."}\n' +
   'Respond with ONLY the JSON object, no extra text.';
+
+const JSON_FORMAT_REMINDER =
+  '\n\nRespond ONLY with a JSON object: {"move": "<your move in standard algebraic notation>", "dialogue": "<1-2 sentence explanation>"}';
+
+const clampNum = (v, min, max, def) => {
+  const n = Number(v);
+  return v == null || v === '' || !Number.isFinite(n) ? def : Math.min(max, Math.max(min, n));
+};
+
+/** Validate/clamp per-game LLM options from an untrusted request body. */
+export function parseLLMOptions(body = {}) {
+  const opts = {
+    includeFen: body.includeFen !== false,
+    includeAscii: body.includeAscii === true,
+    includeLegalMoves: body.includeLegalMoves === true,
+    timeoutMs: clampNum(body.timeoutMs, 5000, 600000, undefined),
+  };
+  for (const side of ['white', 'black']) {
+    const prompt = typeof body[`${side}SystemPrompt`] === 'string' ? body[`${side}SystemPrompt`].trim().slice(0, 8000) : '';
+    opts[`${side}Temperature`] = clampNum(body[`${side}Temperature`], 0, 2, 0.3);
+    opts[`${side}MaxTokens`] = Math.round(clampNum(body[`${side}MaxTokens`], 16, 32768, 4096));
+    opts[`${side}SystemPrompt`] = prompt || null;
+  }
+  return opts;
+}
+
+/** Build the system prompt for a side, from a custom template or the default. */
+export function buildSystemPrompt(custom, color) {
+  const name = colorName(color);
+  if (!custom) return SYSTEM_PROMPT_TEMPLATE.replace('{{color}}', name);
+  let prompt = custom.includes('{{color}}')
+    ? custom.replaceAll('{{color}}', name)
+    : `${custom}\n\nYou are playing as ${name}.`;
+  if (!/move/i.test(custom)) prompt += JSON_FORMAT_REMINDER;
+  return prompt;
+}
 
 /**
  * Manages a chess game between two LLM players.
@@ -29,8 +66,18 @@ export class Game {
     this.humanSide = config.humanSide || null; // 'WHITE', 'BLACK', or null
     this._humanMoveResolve = null; // resolver for human move promise
 
-    this.whiteClient = this.humanSide === 'WHITE' ? null : new LLMClient(config.whiteApiUrl, config.whiteApiKey, config.whiteModel);
-    this.blackClient = this.humanSide === 'BLACK' ? null : new LLMClient(config.blackApiUrl, config.blackApiKey, config.blackModel);
+    const opts = parseLLMOptions(config);
+    this.llmOptions = opts;
+    this.abortController = null; // in-flight LLM request
+    const rateLimiter = new RateLimiter();
+    const clientOpts = (side) => ({
+      rateLimiter,
+      temperature: opts[`${side}Temperature`],
+      maxTokens: opts[`${side}MaxTokens`],
+      ...(opts.timeoutMs && { timeoutMs: opts.timeoutMs }),
+    });
+    this.whiteClient = this.humanSide === 'WHITE' ? null : new LLMClient(config.whiteApiUrl, config.whiteApiKey, config.whiteModel, clientOpts('white'));
+    this.blackClient = this.humanSide === 'BLACK' ? null : new LLMClient(config.blackApiUrl, config.blackApiKey, config.blackModel, clientOpts('black'));
 
     this.whiteModel = this.humanSide === 'WHITE' ? 'Human' : config.whiteModel;
     this.blackModel = this.humanSide === 'BLACK' ? 'Human' : config.blackModel;
@@ -122,9 +169,15 @@ export class Game {
     const client = color === Color.WHITE ? this.whiteClient : this.blackClient;
     const model = color === Color.WHITE ? this.whiteModel : this.blackModel;
     const pgn = this.history.toPGN();
-    const systemPrompt = SYSTEM_PROMPT_TEMPLATE.replace('{{color}}', colorName(color));
-    const userMessage = pgn || 'Game starts now. Your move.';
+    const systemPrompt = buildSystemPrompt(this.llmOptions[color === Color.WHITE ? 'whiteSystemPrompt' : 'blackSystemPrompt'], color);
     const moveNumber = Math.floor(this.history.getMoveCount() / 2) + 1;
+    let userMessage = pgn || 'Game starts now. Your move.';
+    if (!isHumanTurn) {
+      const { includeFen, includeAscii, includeLegalMoves } = this.llmOptions;
+      if (includeFen) userMessage += `\n\nCurrent position (FEN): ${boardToFEN(this.board, color, moveNumber)}`;
+      if (includeAscii) userMessage += `\n\nBoard (uppercase = White, lowercase = Black):\n${boardToAscii(this.board)}`;
+      if (includeLegalMoves) userMessage += `\n\nLegal moves: ${legalMovesList(this.board, color).join(', ')}`;
+    }
 
     this.emit('status', {
       message: isHumanTurn
@@ -170,12 +223,13 @@ export class Game {
         }
 
         // Call LLM with streaming
+        this.abortController = new AbortController();
         const rawResponse = await client.chat(systemPrompt, turnMessage, (type, text) => {
           if (type === 'thinking') {
             thinkingBuf += text;
             this.emit('thinking', { color, model, text, accumulated: thinkingBuf });
           }
-        });
+        }, this.abortController.signal);
 
         const parsed = this._parseResponse(rawResponse);
         moveStr = parsed.move;
@@ -209,6 +263,7 @@ export class Game {
           await new Promise(r => setTimeout(r, 1000));
         }
       } catch (err) {
+        if (this.aborted) return; // stopped by user: not a failed attempt
         this.emit('error', {
           color,
           model,
@@ -360,6 +415,7 @@ export class Game {
   /** Immediately stop the game */
   stop() {
     this.aborted = true;
+    this.abortController?.abort();
     if (!this.result) {
       this.result = 'Game stopped by user';
     }
