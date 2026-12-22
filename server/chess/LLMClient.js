@@ -4,15 +4,25 @@ import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LOG_FILE = path.resolve(__dirname, '..', '..', 'llm_requests.log');
+const LOG_ENABLED = process.env.LLM_LOG === '1';
+const LOG_MAX_BYTES = parseInt(process.env.LLM_LOG_MAX_BYTES || '10485760', 10);
 
 /**
- * Append a structured entry to the LLM request log file.
+ * Append a structured entry to the LLM request log file (opt-in via LLM_LOG=1).
+ * Rotates to llm_requests.log.1 once LLM_LOG_MAX_BYTES is reached.
  */
 function logLLMExchange(entry) {
-  const line = JSON.stringify(entry) + '\n';
-  fs.appendFile(LOG_FILE, line, (err) => {
-    if (err) console.error('Failed to write LLM log:', err.message);
-  });
+  if (!LOG_ENABLED) return;
+  // Never persist credentials, even if a caller passes them in
+  const line = JSON.stringify(entry, (k, v) => (/^(apikey|authorization|headers)$/i.test(k) ? undefined : v)) + '\n';
+  try {
+    if (fs.statSync(LOG_FILE, { throwIfNoEntry: false })?.size >= LOG_MAX_BYTES) {
+      fs.renameSync(LOG_FILE, LOG_FILE + '.1');
+    }
+    fs.appendFileSync(LOG_FILE, line);
+  } catch (err) {
+    console.error('Failed to write LLM log:', err.message);
+  }
 }
 
 /**
