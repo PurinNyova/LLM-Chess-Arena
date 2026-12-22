@@ -4,7 +4,8 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 function getSessionToken() {
   let token = localStorage.getItem('chess-session-token');
   if (!token) {
-    token = crypto.randomUUID();
+    // randomUUID only exists in secure contexts (HTTPS/localhost); getRandomValues works over plain HTTP too
+    token = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
     localStorage.setItem('chess-session-token', token);
   }
   return token;
