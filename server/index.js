@@ -4,7 +4,7 @@ import dotenv from 'dotenv';
 import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
-import { Game } from './chess/Game.js';
+import { Game, parseLLMOptions } from './chess/Game.js';
 import { Board } from './chess/Board.js';
 import { parseTrustProxy, safeEqual, rateLimitRemaining, pruneOlderThan } from './rateLimit.js';
 
@@ -120,6 +120,7 @@ app.post('/api/game/start', (req, res) => {
     increment: req.body.increment != null ? parseFloat(req.body.increment) : 0, // seconds
     humanSide: req.body.humanSide || null, // 'WHITE', 'BLACK', or null
     fen: typeof req.body.fen === 'string' && req.body.fen.trim() ? req.body.fen.trim() : null,
+    ...parseLLMOptions(req.body), // context toggles, per-side temperature/maxTokens/systemPrompt, timeoutMs
   };
 
   if (config.fen) {

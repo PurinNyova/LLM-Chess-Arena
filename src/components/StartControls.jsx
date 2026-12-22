@@ -17,6 +17,7 @@ import {
   Select,
   Divider,
   Spinner,
+  Textarea,
   useToast,
 } from '@chakra-ui/react';
 
@@ -38,7 +39,58 @@ export default function StartControls({ isOpen, onClose, onStartGame }) {
     blackProvider: 'purinnyova',
     bypassPassword: '',
     fen: '',
+    whiteTemperature: '0.3',
+    whiteMaxTokens: '4096',
+    whiteSystemPrompt: '',
+    blackTemperature: '0.3',
+    blackMaxTokens: '4096',
+    blackSystemPrompt: '',
+    includeFen: true,
+    includeAscii: false,
+    includeLegalMoves: false,
   });
+
+  // Temperature / max tokens / custom system prompt for one side
+  const renderModelSettings = (side) => (
+    <>
+      <HStack spacing={2} w="100%">
+        <FormControl>
+          <FormLabel fontSize="xs">Temperature (0–2)</FormLabel>
+          <Input
+            size="sm"
+            type="number"
+            min="0"
+            max="2"
+            step="0.1"
+            value={config[`${side}Temperature`]}
+            onChange={e => setConfig(c => ({ ...c, [`${side}Temperature`]: e.target.value }))}
+          />
+        </FormControl>
+        <FormControl>
+          <FormLabel fontSize="xs">Max tokens</FormLabel>
+          <Input
+            size="sm"
+            type="number"
+            min="16"
+            max="32768"
+            value={config[`${side}MaxTokens`]}
+            onChange={e => setConfig(c => ({ ...c, [`${side}MaxTokens`]: e.target.value }))}
+          />
+        </FormControl>
+      </HStack>
+      <FormControl>
+        <FormLabel fontSize="xs">Custom system prompt (optional, supports {'{{color}}'})</FormLabel>
+        <Textarea
+          size="sm"
+          rows={2}
+          maxLength={8000}
+          placeholder="Leave empty for the default prompt"
+          value={config[`${side}SystemPrompt`]}
+          onChange={e => setConfig(c => ({ ...c, [`${side}SystemPrompt`]: e.target.value }))}
+        />
+      </FormControl>
+    </>
+  );
 
   // Model list fetching
   const [whiteModels, setWhiteModels] = useState([]);
@@ -151,6 +203,9 @@ export default function StartControls({ isOpen, onClose, onStartGame }) {
         }
         // Always send model (from either provider mode)
         if (config.whiteModel.trim()) body.whiteModel = config.whiteModel.trim();
+        body.whiteTemperature = config.whiteTemperature;
+        body.whiteMaxTokens = config.whiteMaxTokens;
+        if (config.whiteSystemPrompt.trim()) body.whiteSystemPrompt = config.whiteSystemPrompt.trim();
       }
 
       // Black side config
@@ -160,7 +215,15 @@ export default function StartControls({ isOpen, onClose, onStartGame }) {
           if (config.blackApiKey.trim()) body.blackApiKey = config.blackApiKey.trim();
         }
         if (config.blackModel.trim()) body.blackModel = config.blackModel.trim();
+        body.blackTemperature = config.blackTemperature;
+        body.blackMaxTokens = config.blackMaxTokens;
+        if (config.blackSystemPrompt.trim()) body.blackSystemPrompt = config.blackSystemPrompt.trim();
       }
+
+      // Board context included in the prompt
+      body.includeFen = config.includeFen;
+      body.includeAscii = config.includeAscii;
+      body.includeLegalMoves = config.includeLegalMoves;
 
       // Time control
       if (!config.unlimited) {
@@ -317,6 +380,7 @@ export default function StartControls({ isOpen, onClose, onStartGame }) {
                     )
                   )}
                 </FormControl>
+                {renderModelSettings('white')}
               </VStack>
             </>
           )}
@@ -407,9 +471,32 @@ export default function StartControls({ isOpen, onClose, onStartGame }) {
                     )
                   )}
                 </FormControl>
+                {renderModelSettings('black')}
               </VStack>
             </>
           )}
+
+          <Divider my={3} />
+
+          <Text fontWeight="bold" mb={2}>🧩 Board Context in Prompt</Text>
+          <VStack spacing={1} align="start">
+            {[
+              ['includeFen', 'Current position (FEN)'],
+              ['includeAscii', 'ASCII board diagram'],
+              ['includeLegalMoves', 'List of legal moves'],
+            ].map(([key, label]) => (
+              <FormControl key={key} display="flex" alignItems="center">
+                <input
+                  type="checkbox"
+                  id={key}
+                  checked={config[key]}
+                  onChange={e => setConfig(c => ({ ...c, [key]: e.target.checked }))}
+                  style={{ marginRight: '8px' }}
+                />
+                <FormLabel htmlFor={key} fontSize="xs" mb={0}>{label}</FormLabel>
+              </FormControl>
+            ))}
+          </VStack>
 
           <Divider my={3} />
 
