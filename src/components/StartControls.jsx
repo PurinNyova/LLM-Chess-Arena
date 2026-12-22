@@ -37,6 +37,7 @@ export default function StartControls({ isOpen, onClose, onStartGame }) {
     whiteProvider: 'purinnyova', // 'purinnyova' or 'custom'
     blackProvider: 'purinnyova',
     bypassPassword: '',
+    seriesGames: '1',
   });
 
   // Model list fetching
@@ -171,6 +172,9 @@ export default function StartControls({ isOpen, onClose, onStartGame }) {
         body.humanSide = 'WHITE';
       } else if (config.playerMode === 'human_black') {
         body.humanSide = 'BLACK';
+      } else {
+        const n = parseInt(config.seriesGames, 10);
+        if (n > 1) body.seriesGames = Math.min(50, n);
       }
 
       // Bypass password (only sent when using Default API)
@@ -227,6 +231,20 @@ export default function StartControls({ isOpen, onClose, onStartGame }) {
               <option value="human_black">LLM (White) vs Human (Black)</option>
             </Select>
           </FormControl>
+
+          {config.playerMode === 'llm_vs_llm' && (
+            <FormControl mb={4}>
+              <FormLabel fontSize="xs" fontWeight="bold">Series games (colours swap each game)</FormLabel>
+              <Input
+                size="sm"
+                type="number"
+                min="1"
+                max="50"
+                value={config.seriesGames}
+                onChange={e => setConfig(c => ({ ...c, seriesGames: e.target.value }))}
+              />
+            </FormControl>
+          )}
 
           <Divider my={3} />
 
