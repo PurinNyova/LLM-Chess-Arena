@@ -207,6 +207,22 @@ app.post('/api/game/move', (req, res) => {
   res.json(result);
 });
 
+// ── Human game actions: resign / draw offer / takeback ──
+for (const [action, method] of [['resign', 'resign'], ['draw-offer', 'offerDraw'], ['takeback', 'takeback']]) {
+  app.post(`/api/game/${action}`, async (req, res) => {
+    const token = getToken(req);
+    const game = token ? games.get(token) : null;
+    if (!game || game.result) {
+      return res.status(400).json({ error: 'No active game' });
+    }
+    const result = await game[method]();
+    if (result.error) {
+      return res.status(400).json({ error: result.error });
+    }
+    res.json(result);
+  });
+}
+
 // ── Get legal moves for a square ──
 app.get('/api/game/legal-moves', (req, res) => {
   const token = getToken(req);

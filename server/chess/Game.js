@@ -36,6 +36,7 @@ export class Game {
     this.blackModel = this.humanSide === 'BLACK' ? 'Human' : config.blackModel;
 
     this.aborted = false;
+    this.snapshots = []; // per applied move: { board, timeWhite, timeBlack, lastMove } (state before it + its from/to)
 
     // Time control
     const baseTimeMs = config.baseTime != null ? config.baseTime * 60 * 1000 : null; // null = unlimited
@@ -96,6 +97,7 @@ export class Game {
       this.clockInterval = null;
     }
 
+    if (this._finishedAt) return; // already announced by _endByUser
     this._finishedAt = Date.now();
     this.emit('gameOver', { result: this.result, pgn: this.history.toPGN() });
   }
@@ -124,7 +126,7 @@ export class Game {
     const pgn = this.history.toPGN();
     const systemPrompt = SYSTEM_PROMPT_TEMPLATE.replace('{{color}}', colorName(color));
     const userMessage = pgn || 'Game starts now. Your move.';
-    const moveNumber = Math.floor(this.history.getMoveCount() / 2) + 1;
+    let moveNumber = Math.floor(this.history.getMoveCount() / 2) + 1;
 
     this.emit('status', {
       message: isHumanTurn
@@ -137,6 +139,7 @@ export class Game {
 
     let moveStr = null;
     let appliedMove = null;
+    let snapshot = { board: this.board.copy(), timeWhite: this.timeWhite, timeBlack: this.timeBlack };
 
     if (isHumanTurn) {
       // Wait for human move via promise
@@ -146,6 +149,10 @@ export class Game {
       this._humanMoveResolve = null;
 
       if (this.aborted) return;
+
+      // Taken here (not at turn start) so a takeback while waiting is respected
+      snapshot = { board: this.board.copy(), timeWhite: this.timeWhite, timeBlack: this.timeBlack };
+      moveNumber = Math.floor(this.history.getMoveCount() / 2) + 1;
 
       // Try to apply
       appliedMove = this.board.applyMove(moveStr, color);
@@ -176,6 +183,7 @@ export class Game {
             this.emit('thinking', { color, model, text, accumulated: thinkingBuf });
           }
         });
+        if (this.aborted) return; // stopped/resigned while the LLM was thinking
 
         const parsed = this._parseResponse(rawResponse);
         moveStr = parsed.move;
@@ -264,6 +272,7 @@ export class Game {
     }
 
     this.history.addMove(appliedMove.notation);
+    this.snapshots.push({ ...snapshot, lastMove: { from: appliedMove.from, to: appliedMove.to } });
 
     this.emit('move', {
       color,
@@ -372,6 +381,98 @@ export class Game {
       this._humanMoveResolve(null);
       this._humanMoveResolve = null;
     }
+  }
+
+  /** Ends the game with a result (resign/draw), unblocking the loop and announcing gameOver once. */
+  _endByUser(result) {
+    this.result = result;
+    this.stop();
+    this._finishedAt = Date.now();
+    this.emit('gameOver', { result: this.result, pgn: this.history.toPGN() });
+  }
+
+  _humanCheck() {
+    if (!this.humanSide) return 'Not a human game';
+    if (this.result) return 'No active game';
+    return null;
+  }
+
+  resign() {
+    const err = this._humanCheck();
+    if (err) return { error: err };
+    this._endByUser(`${colorName(oppositeColor(this.humanSide))} wins by resignation`);
+    return { ok: true, result: this.result };
+  }
+
+  async offerDraw() {
+    const err = this._humanCheck();
+    if (err) return { error: err };
+    if (this.currentTurn !== this.humanSide) return { error: 'Not your turn' };
+    if (this._drawPending) return { error: 'A draw offer is already pending' };
+
+    const llmColor = oppositeColor(this.humanSide);
+    const client = llmColor === Color.WHITE ? this.whiteClient : this.blackClient;
+    const model = llmColor === Color.WHITE ? this.whiteModel : this.blackModel;
+    const moveCount = this.history.getMoveCount();
+    const systemPrompt =
+      `You are playing chess as ${colorName(llmColor)}. Your opponent offers a draw. ` +
+      'Given the game so far (PGN movetext), decide whether to accept. Respond ONLY with a JSON object: ' +
+      '{"accept": true|false, "dialogue": "a brief reply to your opponent (1 sentence)"}';
+
+    this._drawPending = true;
+    let accept = false;
+    let dialogue = null;
+    try {
+      const raw = await client.chat(systemPrompt, this.history.toPGN() || '(no moves yet)', () => {});
+      const json = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').match(/\{[\s\S]*\}/);
+      const parsed = json ? JSON.parse(json[0]) : {};
+      accept = parsed.accept === true || parsed.accept === 'true';
+      dialogue = typeof parsed.dialogue === 'string' ? parsed.dialogue : null;
+    } catch {
+      accept = false;
+    } finally {
+      this._drawPending = false;
+    }
+
+    // The position may have changed (or the game ended) while waiting on the LLM
+    if (this.result || this.history.getMoveCount() !== moveCount) accept = false;
+
+    this.emit('status', {
+      message: `${model} ${accept ? 'accepts' : 'declines'} the draw offer${dialogue ? `: "${dialogue}"` : ''}`,
+    });
+    if (accept) this._endByUser('Draw by agreement');
+    return { ok: true, accept, dialogue };
+  }
+
+  takeback() {
+    const err = this._humanCheck();
+    if (err) return { error: err };
+    if (this.currentTurn !== this.humanSide || !this._humanMoveResolve) return { error: 'Not your turn' };
+    const n = this.snapshots.length;
+    // On the human's turn the last move is the LLM's, so n >= 2 means a human move + LLM reply exist
+    if (n < 2) return { error: 'Nothing to take back' };
+
+    const snap = this.snapshots[n - 2];
+    this.board = snap.board;
+    this.timeWhite = snap.timeWhite;
+    this.timeBlack = snap.timeBlack;
+    this.history.moves.length = n - 2;
+    this.snapshots.length = n - 2;
+    this.turnStartedAt = Date.now();
+
+    this.emit('board', {
+      squares: this.board.toJSON(),
+      turn: this.currentTurn,
+      lastMove: this.snapshots[n - 3]?.lastMove ?? null,
+      captured: {
+        white: this.board.capturedByWhite,
+        black: this.board.capturedByBlack,
+      },
+    });
+    this.emit('state', this.getState());
+    this._emitClock();
+    this.emit('status', { message: 'Takeback: last two moves undone' });
+    return { ok: true };
   }
 
   /**
