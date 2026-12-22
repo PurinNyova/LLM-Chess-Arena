@@ -64,13 +64,14 @@ function trailingPartialMatch(text, tag) {
  * Ported from LLMClient.java.
  */
 export class LLMClient {
-  constructor(apiUrl, apiKey, model, { rateLimiter, temperature = 0.3, maxTokens = 4096, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  constructor(apiUrl, apiKey, model, { rateLimiter, temperature = 0.3, maxTokens = 4096, reasoningEffort = null, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
     this.apiUrl = apiUrl;
     this.apiKey = apiKey;
     this.model = model;
     this.rateLimiter = rateLimiter || new RateLimiter();
     this.temperature = temperature;
     this.maxTokens = maxTokens;
+    this.reasoningEffort = reasoningEffort;
     this.timeoutMs = timeoutMs;
   }
 
@@ -103,6 +104,7 @@ export class LLMClient {
       messages,
       temperature: this.temperature,
       max_tokens: this.maxTokens,
+      ...(this.reasoningEffort && { reasoning_effort: this.reasoningEffort }),
       stream: true,
     });
 

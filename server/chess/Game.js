@@ -16,6 +16,9 @@ const SYSTEM_PROMPT_TEMPLATE =
 const JSON_FORMAT_REMINDER =
   '\n\nRespond ONLY with a JSON object: {"move": "<your move in standard algebraic notation>", "dialogue": "<1-2 sentence explanation>"}';
 
+// OpenAI-style reasoning_effort values; null = don't send (model default)
+const REASONING_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high'];
+
 const clampNum = (v, min, max, def) => {
   const n = Number(v);
   return v == null || v === '' || !Number.isFinite(n) ? def : Math.min(max, Math.max(min, n));
@@ -34,6 +37,7 @@ export function parseLLMOptions(body = {}) {
     opts[`${side}Temperature`] = clampNum(body[`${side}Temperature`], 0, 2, 0.3);
     opts[`${side}MaxTokens`] = Math.round(clampNum(body[`${side}MaxTokens`], 16, 32768, 4096));
     opts[`${side}SystemPrompt`] = prompt || null;
+    opts[`${side}ReasoningEffort`] = REASONING_EFFORTS.includes(body[`${side}ReasoningEffort`]) ? body[`${side}ReasoningEffort`] : null;
   }
   return opts;
 }
@@ -79,6 +83,7 @@ export class Game {
       rateLimiter,
       temperature: opts[`${side}Temperature`],
       maxTokens: opts[`${side}MaxTokens`],
+      reasoningEffort: opts[`${side}ReasoningEffort`],
       ...(opts.timeoutMs && { timeoutMs: opts.timeoutMs }),
     });
     this.whiteClient = this.humanSide === 'WHITE' ? null : new LLMClient(config.whiteApiUrl, config.whiteApiKey, config.whiteModel, clientOpts('white'));

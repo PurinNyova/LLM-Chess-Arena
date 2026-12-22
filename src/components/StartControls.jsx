@@ -42,9 +42,11 @@ export default function StartControls({ isOpen, onClose, onStartGame }) {
     whiteTemperature: '0.3',
     whiteMaxTokens: '4096',
     whiteSystemPrompt: '',
+    whiteReasoningEffort: '',
     blackTemperature: '0.3',
     blackMaxTokens: '4096',
     blackSystemPrompt: '',
+    blackReasoningEffort: '',
     includeFen: true,
     includeAscii: false,
     includeLegalMoves: false,
@@ -77,6 +79,21 @@ export default function StartControls({ isOpen, onClose, onStartGame }) {
             value={config[`${side}MaxTokens`]}
             onChange={e => setConfig(c => ({ ...c, [`${side}MaxTokens`]: e.target.value }))}
           />
+        </FormControl>
+        <FormControl>
+          <FormLabel fontSize="xs">Reasoning effort</FormLabel>
+          <Select
+            size="sm"
+            value={config[`${side}ReasoningEffort`]}
+            onChange={e => setConfig(c => ({ ...c, [`${side}ReasoningEffort`]: e.target.value }))}
+          >
+            <option value="">Model default</option>
+            <option value="none">None</option>
+            <option value="minimal">Minimal</option>
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </Select>
         </FormControl>
       </HStack>
       <FormControl>
@@ -207,6 +224,7 @@ export default function StartControls({ isOpen, onClose, onStartGame }) {
         body.whiteTemperature = config.whiteTemperature;
         body.whiteMaxTokens = config.whiteMaxTokens;
         if (config.whiteSystemPrompt.trim()) body.whiteSystemPrompt = config.whiteSystemPrompt.trim();
+        if (config.whiteReasoningEffort) body.whiteReasoningEffort = config.whiteReasoningEffort;
       }
 
       // Black side config
@@ -219,6 +237,7 @@ export default function StartControls({ isOpen, onClose, onStartGame }) {
         body.blackTemperature = config.blackTemperature;
         body.blackMaxTokens = config.blackMaxTokens;
         if (config.blackSystemPrompt.trim()) body.blackSystemPrompt = config.blackSystemPrompt.trim();
+        if (config.blackReasoningEffort) body.blackReasoningEffort = config.blackReasoningEffort;
       }
 
       // Board context included in the prompt

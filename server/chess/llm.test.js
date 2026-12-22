@@ -142,6 +142,9 @@ test('parseLLMOptions defaults and clamping', () => {
   assert.equal(c.blackMaxTokens, 32768);
   assert.equal(c.whiteSystemPrompt.length, 8000);
   assert.equal(parseLLMOptions({ whiteTemperature: 'abc' }).whiteTemperature, 0.3);
+  assert.equal(d.whiteReasoningEffort, null);
+  assert.equal(parseLLMOptions({ blackReasoningEffort: 'high' }).blackReasoningEffort, 'high');
+  assert.equal(parseLLMOptions({ whiteReasoningEffort: 'extreme' }).whiteReasoningEffort, null);
   assert.deepEqual(parseLLMOptions(parseLLMOptions({ whiteTemperature: 1 })), parseLLMOptions({ whiteTemperature: 1 }));
 });
 
