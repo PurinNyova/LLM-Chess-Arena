@@ -33,7 +33,14 @@
 | **Chat Log** | See the raw LLM responses, errors, and game narration as they happen |
 | **Multi-Session** | Token-based sessions, multiple users can play independently on the same server |
 | **Model Discovery** | Auto-fetches available models from any OpenAI-compatible endpoint |
-| **PGN Export** | Copy the full PGN of any completed game |
+| **PGN / FEN** | Standard SAN, full PGN headers + result, copy FEN, start from any FEN |
+| **Full Rules** | Promotion, threefold repetition, insufficient material, 50-move rule, flag fall |
+| **Human Controls** | Promotion picker, resign, draw offer (the LLM decides), takeback, board flip |
+| **Eval Bar** | Live Stockfish evaluation after every move |
+| **Replay** | Clickable move list with arrow-key navigation |
+| **Leaderboard** | Finished games are saved; per-model Elo ratings and game history |
+| **Series** | Auto-play N games between two models with colours swapped |
+| **Prompt Tuning** | Per-side temperature, max tokens, custom system prompt; optional FEN / ASCII board / legal moves in the prompt |
 | **Dark Theme** | Sleek dark UI built with Chakra UI |
 
 ---
@@ -96,8 +103,25 @@ BLACK_MODEL=gpt-4
 MAX_RETRIES=3
 PORT=3001
 
-# bypass password to skip the provided API rate limit per session
+# bypass password to skip the provided API rate limit (limit is per client IP)
 BYPASS_PASSWORD=
+
+# Set when behind a reverse proxy so client IPs are correct: true, a hop count (1), or e.g. loopback
+TRUST_PROXY=
+
+# LLM request timeout in ms (default 120000)
+LLM_TIMEOUT_MS=
+
+# Opt-in request logging to llm_requests.log, rotated at LLM_LOG_MAX_BYTES (default 10 MB)
+LLM_LOG=
+LLM_LOG_MAX_BYTES=
+
+# Eval bar: optional path to a Stockfish binary (falls back to the bundled WASM build), search depth (default 14)
+STOCKFISH_PATH=
+EVAL_DEPTH=
+
+# Where finished games are stored (default ./data)
+DATA_DIR=
 ```
 
 ### Running
@@ -113,6 +137,12 @@ npm run dev
 | Backend API | `http://localhost:3001` |
 
 The Vite dev server automatically proxies `/api` requests to the backend.
+
+### Tests
+
+```bash
+npm test   # node --test
+```
 
 ### Production Build
 
@@ -183,6 +213,13 @@ LLM-Chess-Arena/
 | `GET` | `/api/game/legal-moves?token=&file=&rank=` | Get legal moves for a square |
 | `POST` | `/api/game/stop?token=` | Stop the current game |
 | `POST` | `/api/game/reset?token=` | Reset the game |
+| `POST` | `/api/game/resign?token=` | Resign (human games) |
+| `POST` | `/api/game/draw-offer?token=` | Offer a draw to the LLM (human games) |
+| `POST` | `/api/game/takeback?token=` | Undo your last move and the LLM's reply |
+| `GET` | `/api/game/position?token=&ply=` | Board at a given ply (replay) |
+| `GET` | `/api/leaderboard` | Per-model Elo ratings |
+| `GET` | `/api/games?limit=` | Recent saved games |
+| `GET` | `/api/games/:id` | One saved game with PGN |
 | `POST` | `/api/models` | Fetch models from a custom API endpoint |
 | `POST` | `/api/models/default` | Fetch models using server `.env` credentials |
 
