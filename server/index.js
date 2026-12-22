@@ -6,11 +6,15 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { Game } from './chess/Game.js';
 import { Board } from './chess/Board.js';
+import { parseTrustProxy, safeEqual, rateLimitRemaining, pruneOlderThan } from './rateLimit.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, '..', '.env') });
 
 const app = express();
+// TRUST_PROXY: unset/'false' = don't trust X-Forwarded-For (default); 'true' = trust all;
+// a hop count like '1'; or names/subnets like 'loopback', 'loopback, 10.0.0.0/8'.
+app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY));
 app.use(cors());
 app.use(express.json());
 
@@ -18,9 +22,10 @@ app.use(express.json());
 const games = new Map();      // token → Game
 const sseClients = new Map(); // token → Set<res>
 const modelCache = new Map(); // key: `${apiUrl}|${apiKey}` → { models, fetchedAt }
-const rateLimitMap = new Map(); // token → timestamp of last Default API game start
+const rateLimitMap = new Map(); // client IP → timestamp of last Default API game start
 const IDLE_CLEANUP_MS = 60 * 60 * 1000; // 1 hour
 const RATE_LIMIT_MS = 20 * 60 * 1000;   // 20 minutes between Default API games
+const MODEL_CACHE_MS = 5 * 60 * 1000;
 const BYPASS_PASSWORD = process.env.BYPASS_PASSWORD || '';
 
 /** Get or create a token from the request query/header */
@@ -51,8 +56,14 @@ setInterval(() => {
     if (game.result && game._finishedAt && now - game._finishedAt > IDLE_CLEANUP_MS) {
       games.delete(token);
       sseClients.delete(token);
+    } else if (!game.result && !sseClients.has(token) && now - (game._lastActivity || 0) > IDLE_CLEANUP_MS) {
+      // Abandoned: no events emitted for an hour and nobody watching
+      game.stop();
+      games.delete(token);
     }
   }
+  pruneOlderThan(rateLimitMap, now, RATE_LIMIT_MS);
+  pruneOlderThan(modelCache, now, MODEL_CACHE_MS, v => v.fetchedAt);
 }, 5 * 60 * 1000); // check every 5 minutes
 
 // ── SSE endpoint ──
@@ -117,22 +128,18 @@ app.post('/api/game/start', (req, res) => {
 
   // Bypass password check
   const bypassPassword = req.body.password || '';
-  const bypassEnabled = BYPASS_PASSWORD && bypassPassword === BYPASS_PASSWORD;
+  const bypassEnabled = !!BYPASS_PASSWORD && safeEqual(bypassPassword, BYPASS_PASSWORD);
 
-  // Rate limiting for Default API (per token, 20 min cooldown)
+  // Rate limiting for Default API (per client IP, 20 min cooldown)
   if (usesPurinNyovaApi && !bypassEnabled) {
-    const lastGameTime = rateLimitMap.get(token);
-    if (lastGameTime) {
-      const elapsed = Date.now() - lastGameTime;
-      if (elapsed < RATE_LIMIT_MS) {
-        const remainingMs = RATE_LIMIT_MS - elapsed;
-        const remainingMin = Math.ceil(remainingMs / 60000);
-        return res.status(429).json({
-          error: `Rate limited: you can start a new game using the Default API in ${remainingMin} minute${remainingMin !== 1 ? 's' : ''}. Use a bypass password or switch to Custom API.`,
-          remainingMs,
-          bypass: false,
-        });
-      }
+    const remainingMs = rateLimitRemaining(rateLimitMap, req.ip, Date.now(), RATE_LIMIT_MS);
+    if (remainingMs > 0) {
+      const remainingMin = Math.ceil(remainingMs / 60000);
+      return res.status(429).json({
+        error: `Rate limited: you can start a new game using the Default API in ${remainingMin} minute${remainingMin !== 1 ? 's' : ''}. Use a bypass password or switch to Custom API.`,
+        remainingMs,
+        bypass: false,
+      });
     }
   }
 
@@ -153,12 +160,14 @@ app.post('/api/game/start', (req, res) => {
 
   // Record rate limit timestamp if using Default API (and not bypassed)
   if (usesPurinNyovaApi && !bypassEnabled) {
-    rateLimitMap.set(token, Date.now());
+    rateLimitMap.set(req.ip, Date.now());
   }
 
   const game = new Game(config, (event, data) => {
+    game._lastActivity = Date.now();
     broadcastToToken(token, event, data);
   });
+  game._lastActivity = Date.now();
   games.set(token, game);
 
   res.json({ message: 'Game started', state: game.getState(), bypass: bypassEnabled });
