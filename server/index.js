@@ -84,6 +84,7 @@ app.get('/api/game/stream', (req, res) => {
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders();
+  res.write(': connected\n\n'); // proxies (e.g. Vite dev) hold headers until the first body chunk
 
   // Send current state immediately if a game exists for this token
   const game = games.get(token);
