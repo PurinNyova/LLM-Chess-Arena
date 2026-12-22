@@ -22,6 +22,7 @@ export class Game {
     this.history = new MoveHistory();
     this.currentTurn = Color.WHITE;
     this.result = null;
+    this.positionCounts = new Map([[this.board.positionKey(Color.WHITE), 1]]);
     this.maxRetries = config.maxRetries || 3;
     this.emit = emit; // (eventType, data) => void
 
@@ -82,7 +83,7 @@ export class Game {
           clearInterval(this.clockInterval);
           return;
         }
-        // Deduct elapsed time from the active player for display purposes
+        this._checkFlag();
         this._emitClock();
       }, 1000);
     }
@@ -116,6 +117,23 @@ export class Game {
     this.emit('clock', { whiteTime, blackTime });
   }
 
+  /** Ends the game immediately if the side to move has run out of time mid-turn */
+  _checkFlag() {
+    if (this.unlimited || !this.turnStartedAt || this.result) return;
+    const color = this.currentTurn;
+    const remaining = (color === Color.WHITE ? this.timeWhite : this.timeBlack) - (Date.now() - this.turnStartedAt);
+    if (remaining > 0) return;
+    if (color === Color.WHITE) this.timeWhite = 0;
+    else this.timeBlack = 0;
+    this.turnStartedAt = null;
+    this.result = `${colorName(oppositeColor(color))} wins on time`;
+    // Unblock a waiting human turn so the loop exits
+    if (this._humanMoveResolve) {
+      this._humanMoveResolve(null);
+      this._humanMoveResolve = null;
+    }
+  }
+
   async _playTurn() {
     const color = this.currentTurn;
     const isHumanTurn = this.humanSide === color;
@@ -145,7 +163,7 @@ export class Game {
       });
       this._humanMoveResolve = null;
 
-      if (this.aborted) return;
+      if (this.aborted || this.result) return;
 
       // Try to apply
       appliedMove = this.board.applyMove(moveStr, color);
@@ -159,7 +177,7 @@ export class Game {
       // LLM turn (existing logic)
       let lastIllegalMove = null; // Track last illegal move for retry injection
       for (let attempt = 1; attempt <= this.maxRetries; attempt++) {
-      if (this.aborted) return;
+      if (this.aborted || this.result) return;
       try {
         let thinkingBuf = '';
 
@@ -176,6 +194,8 @@ export class Game {
             this.emit('thinking', { color, model, text, accumulated: thinkingBuf });
           }
         });
+        // Game may have ended (flag fall / stop) while awaiting the LLM
+        if (this.aborted || this.result) return;
 
         const parsed = this._parseResponse(rawResponse);
         moveStr = parsed.move;
@@ -209,6 +229,7 @@ export class Game {
           await new Promise(r => setTimeout(r, 1000));
         }
       } catch (err) {
+        if (this.aborted || this.result) return;
         this.emit('error', {
           color,
           model,
@@ -297,6 +318,17 @@ export class Game {
     }
     if (this.board.isFiftyMoveDraw()) {
       this.result = 'Draw by 50-move rule';
+      return;
+    }
+    const key = this.board.positionKey(opponent);
+    const count = (this.positionCounts.get(key) || 0) + 1;
+    this.positionCounts.set(key, count);
+    if (count >= 3) {
+      this.result = 'Draw by threefold repetition';
+      return;
+    }
+    if (this.board.isInsufficientMaterial()) {
+      this.result = 'Draw by insufficient material';
       return;
     }
     if (this.board.isInCheck(opponent)) {
